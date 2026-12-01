@@ -33,6 +33,41 @@ export function isAllowed(list: string[], c: Claims) {
 	});
 }
 
+// People an admin added in Shed may sign in too: matched by the provider's id once they have, before that by verified email or
+// username, the same way signIn claims their account.
+export function isInvited(db: Database, c: Claims) {
+	const email = c.email && c.email_verified !== false ? c.email : null;
+	return !!db
+		.query("select 1 from users where kind = 'user' and invited = 1 and (oidc_sub = ?1 or (oidc_sub is null and ((?2 is not null and email = ?2) or login = ?3)))")
+		.get(c.sub, email, c.preferred_username ?? '');
+}
+
+// Adds a person by their username at the provider. The account exists straight away, so they can be made a collaborator before
+// their first sign-in. An existing account (say an imported one) is just allowed in.
+export function invite(db: Database, login: string, email: string | null) {
+	login = login.trim().replace(/^@/, '');
+	email = email?.trim() || null;
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,89}$/.test(login) || /\.git$/i.test(login) || RESERVED.has(login.toLowerCase())) error(422, `"${login}" can't be a login`);
+	if (email && !/^[^@\s]+@[^@\s]+$/.test(email)) error(422, `"${email}" isn't an email address`);
+	const existing = db.query<UserRow, [string]>('select * from users where login = ?').get(login);
+	if (existing) {
+		if (existing.kind !== 'user') error(422, `${existing.login} is an ${existing.kind === 'org' ? 'organization' : 'agent'}`);
+		db.query('update users set invited = 1, email = coalesce(email, ?) where id = ?').run(email, existing.id);
+		return existing.id;
+	}
+	if (email && db.query('select 1 from users where email = ?').get(email)) error(422, `Another account already has ${email}`);
+	return Number(db.query('insert into users (login, email, invited) values (?, ?, 1)').run(login, email).lastInsertRowid);
+}
+
+// Takes back an admin's invite and signs the person out everywhere. SHED_ALLOWED_USERS still lets in whoever it lists.
+export function uninvite(db: Database, id: number) {
+	db.transaction(() => {
+		db.query('update users set invited = 0 where id = ?').run(id);
+		db.query('delete from sessions where user_id = ?').run(id);
+		db.query('delete from tokens where user_id = ?').run(id);
+	})();
+}
+
 // The provider's username becomes the login, made URL-safe and unique. Later sign-ins keep the login and refresh the email and avatar.
 // The first person to sign in is the admin.
 export function signIn(db: Database, c: Claims) {
@@ -40,7 +75,7 @@ export function signIn(db: Database, c: Claims) {
 	// Accounts made by the Forgejo importer have no sub yet; the first allowed sign-in with the same verified email, or failing that
 	// the same username, claims one.
 	const unclaimed = db.query<UserRow, [string | null, string]>(
-		"select * from users where oidc_sub is null and kind = 'user' and ((? is not null and email = ?1) or login = ?2) order by (email = ?1) desc limit 1"
+		"select * from users where oidc_sub is null and kind = 'user' and ((? is not null and email = ?1) or login = ?2) order by invited desc, (email = ?1) desc limit 1"
 	);
 	const claim = db.query<{ id: number }, [string]>('select id from users where oidc_sub = ?').get(c.sub) ? null : unclaimed.get(email, c.preferred_username ?? '');
 	if (claim) db.query('update users set oidc_sub = ? where id = ?').run(c.sub, claim.id);

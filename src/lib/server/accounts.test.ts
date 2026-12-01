@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { openDb } from './db.js';
-import { createToken, endSessions, isAllowed, listSessions, parseAllowlist, sessionUser, signIn, startSession, tokenAuth } from './accounts.js';
+import { createToken, endSessions, invite, isAllowed, isInvited, uninvite, listSessions, parseAllowlist, sessionUser, signIn, startSession, tokenAuth } from './accounts.js';
 
 let db: Database;
 beforeEach(() => (db = openDb(':memory:')));
@@ -19,6 +19,26 @@ test('allowlist matching', () => {
 	expect(isAllowed(list, { sub: '1', email: 'me@x.nz', email_verified: false })).toBe(false);
 	expect(isAllowed(list, { sub: 'abc' })).toBe(true);
 	expect(isAllowed(list, { sub: 'abcd', preferred_username: 'ada2' })).toBe(false);
+});
+
+test('people an admin adds can sign in, and claim the account made for them', () => {
+	signIn(db, { sub: 's1', preferred_username: 'ada' });
+	const id = invite(db, '@Arslaan', 'a@x.nz');
+	expect(isInvited(db, { sub: 's2', preferred_username: 'arslaan' })).toBe(true);
+	expect(isInvited(db, { sub: 's2', preferred_username: 'other', email: 'A@x.nz' })).toBe(true);
+	expect(isInvited(db, { sub: 's2', preferred_username: 'other', email: 'a@x.nz', email_verified: false })).toBe(false);
+	expect(isInvited(db, { sub: 's3', preferred_username: 'stranger' })).toBe(false);
+	expect(signIn(db, { sub: 's2', preferred_username: 'arslaan', email: 'a@x.nz' })).toBe(id);
+	expect(isInvited(db, { sub: 's2' })).toBe(true);
+	startSession(db, id);
+	createToken(db, id, { name: 't', scopes: ['repo:read'] });
+	uninvite(db, id);
+	expect(isInvited(db, { sub: 's2' })).toBe(false);
+	expect(db.query('select (select count(*) from sessions where user_id = ?1) + (select count(*) from tokens where user_id = ?1) as n').get(id)).toEqual({ n: 0 });
+	expect(invite(db, 'arslaan', null)).toBe(id);
+	expect(() => invite(db, 'admin', null)).toThrow();
+	expect(() => invite(db, '../x', null)).toThrow();
+	expect(() => invite(db, 'newbie', 'a@x.nz')).toThrow();
 });
 
 test('first sign-in makes an admin; later ones keep the login and name', () => {

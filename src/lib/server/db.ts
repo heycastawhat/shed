@@ -485,7 +485,9 @@ const MIGRATIONS = [
 		note text not null default '',
 		position real not null default 0
 	);`,
-	`alter table users add column notify_email integer not null default 1;`
+	`alter table users add column notify_email integer not null default 1;`,
+	// Admins add people in Shed (besides SHED_ALLOWED_USERS); this is who they added.
+	`alter table users add column invited integer not null default 0;`
 ];
 
 export function openDb(path: string) {
