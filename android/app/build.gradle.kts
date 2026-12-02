@@ -19,8 +19,7 @@ android {
 		versionName = providers.environmentVariable("SHED_VERSION_NAME").orNull ?: "0.1.0-dev"
 	}
 
-	// Release key from the environment (GitHub Actions secrets). Without it, release builds use the debug key,
-	// which is fine for trying a build but can't update an APK from a GitHub release.
+	// Local release signing is optional. CI signs the unsigned APK in a separate protected job.
 	val keystore = providers.environmentVariable("SHED_KEYSTORE").orNull
 	signingConfigs {
 		if (keystore != null) create("release") {
@@ -36,7 +35,7 @@ android {
 			isMinifyEnabled = true
 			isShrinkResources = true
 			proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-			signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+			signingConfig = signingConfigs.findByName("release")
 		}
 	}
 
