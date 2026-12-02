@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -41,12 +42,15 @@ class Api(val account: Account) {
 
 		// The signed-in account, for the image loader: images from its own server (avatars, repo images) carry its token.
 		@Volatile var current: Account? = null
+		internal fun sameOrigin(url: HttpUrl, server: HttpUrl?): Boolean =
+			server != null && url.scheme == server.scheme && url.host == server.host && url.port == server.port
+
 		val images: OkHttpClient by lazy {
 			http.newBuilder().addInterceptor { chain ->
 				val req = chain.request()
 				val a = current
-				val same = a != null && req.url.host.equals(a.server.toHttpUrlOrNull()?.host, ignoreCase = true)
-				chain.proceed(if (same && req.header("authorization") == null) req.newBuilder().header("authorization", "token ${a!!.token}").build() else req)
+				val allowed = a != null && sameOrigin(req.url, a.server.toHttpUrlOrNull())
+				chain.proceed(if (allowed && req.header("authorization") == null) req.newBuilder().header("authorization", "token ${a.token}").build() else req)
 			}.build()
 		}
 		val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
